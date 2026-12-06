@@ -2,6 +2,7 @@
 // Use of this source code is governed by an MIT-style license that can be
 // found in the LICENSE file.
 
+import cert-service show CERT-SERVICE-SELECTOR CertificateInfo CertificateServiceClient CertificateSubscription
 import certificate-roots
 import encoding.json
 import http
@@ -9,6 +10,10 @@ import net
 import net.x509
 import system.storage
 import tls
+
+import .daemon show CertServiceDaemon
+
+export CERT-SERVICE-SELECTOR CertificateInfo CertificateServiceClient CertificateSubscription CertServiceDaemon
 
 /**
 Registration credentials returned by the certificate provider.
@@ -64,6 +69,27 @@ class CertificateBundle:
     parsed := x509.Certificate.parse cert-pem
     return tls.Certificate parsed key-pem
 
+  /**
+  Converts this bundle into a $CertificateInfo for inter-container IPC transfer.
+  */
+  to-certificate-info -> CertificateInfo:
+    return CertificateInfo
+        --hostname=hostname
+        --cert-pem=cert-pem
+        --key-pem=key-pem
+        --expires-at=expires-at
+        --wildcard=wildcard
+        --ip=ip
+
+  static from-certificate-info info/CertificateInfo -> CertificateBundle:
+    return CertificateBundle
+        --hostname=info.hostname
+        --cert-pem=info.cert-pem
+        --key-pem=info.key-pem
+        --expires-at=info.expires-at
+        --wildcard=info.wildcard
+        --ip=info.ip
+
   to-map -> Map:
     return {
       "hostname": hostname,
@@ -84,44 +110,123 @@ class CertificateBundle:
         --ip=data["ip"]
 
 /**
-Persistence interface for storing the device token and cached certificate bundle.
+Persistence interface for storing the device token, daemon configuration, and cached certificate bundle.
 */
 interface CertStore:
   get-token -> string?
   set-token token/string -> none
+  get-config -> Map?
+  set-config config/Map -> none
   get-bundle -> CertificateBundle?
   set-bundle bundle/CertificateBundle -> none
+  update-bundle-ip ip/string --wildcard/bool?=null -> CertificateBundle?
   clear -> none
 
 /**
 Flash-backed persistence using Toit's `system.storage.Bucket`.
+
+Stores `meta`, `cert`, `key`, `token`, and `cfg` in separate keys so IP-only updates
+only rewrite the small `meta` entry (~80 bytes) instead of rewriting PEM blobs.
 */
 class BucketCertStore implements CertStore:
-  static KEY-TOKEN_  ::= "token"
-  static KEY-BUNDLE_ ::= "bundle"
+  static DEFAULT-PATH ::= "flash:cert-client/state"
+  static KEY-CONFIG_  ::= "cfg"
+  static KEY-TOKEN_   ::= "token"
+  static KEY-META_    ::= "meta"
+  static KEY-CERT_    ::= "cert"
+  static KEY-KEY_     ::= "key"
+  static KEY-LEGACY_  ::= "bundle"
 
   bucket_/storage.Bucket
 
-  constructor --path/string="flash:cert-client/state":
+  constructor --path/string=DEFAULT-PATH:
     bucket_ = storage.Bucket.open path
 
   get-token -> string?:
-    return bucket_.get KEY-TOKEN_
+    tok := bucket_.get KEY-TOKEN_
+    if tok: return tok as string
+    cfg := get-config
+    if cfg:
+      cfg-tok := cfg.get "token"
+      if cfg-tok: return cfg-tok as string
+    return null
 
   set-token token/string -> none:
     bucket_[KEY-TOKEN_] = token
 
-  get-bundle -> CertificateBundle?:
-    raw := bucket_.get KEY-BUNDLE_
+  get-config -> Map?:
+    raw := bucket_.get KEY-CONFIG_
     if not raw: return null
-    return CertificateBundle.from-map (raw as Map)
+    return raw as Map
+
+  set-config config/Map -> none:
+    bucket_[KEY-CONFIG_] = config
+
+  get-bundle -> CertificateBundle?:
+    meta := bucket_.get KEY-META_
+    cert := bucket_.get KEY-CERT_
+    key := bucket_.get KEY-KEY_
+    if meta and cert and key:
+      m := meta as Map
+      return CertificateBundle
+          --hostname=(m["hostname"] as string)
+          --cert-pem=(cert as string)
+          --key-pem=(key as string)
+          --expires-at=(m["expires_at"] as int)
+          --wildcard=(m["wildcard"] as bool)
+          --ip=(m["ip"] as string)
+    legacy := bucket_.get KEY-LEGACY_
+    if not legacy: return null
+    return CertificateBundle.from-map (legacy as Map)
 
   set-bundle bundle/CertificateBundle -> none:
-    bucket_[KEY-BUNDLE_] = bundle.to-map
+    bucket_[KEY-META_] = {
+      "hostname": bundle.hostname,
+      "expires_at": bundle.expires-at,
+      "wildcard": bundle.wildcard,
+      "ip": bundle.ip,
+    }
+    bucket_[KEY-CERT_] = bundle.cert-pem
+    bucket_[KEY-KEY_] = bundle.key-pem
+    bucket_.remove KEY-LEGACY_
+
+  update-bundle-ip ip/string --wildcard/bool?=null -> CertificateBundle?:
+    existing := get-bundle
+    if not existing: return null
+    next-wildcard := wildcard == null ? existing.wildcard : wildcard
+    if existing.ip == ip and existing.wildcard == next-wildcard:
+      return existing
+    if bucket_.get KEY-META_:
+      bucket_[KEY-META_] = {
+        "hostname": existing.hostname,
+        "expires_at": existing.expires-at,
+        "wildcard": next-wildcard,
+        "ip": ip,
+      }
+      return CertificateBundle
+          --hostname=existing.hostname
+          --cert-pem=existing.cert-pem
+          --key-pem=existing.key-pem
+          --expires-at=existing.expires-at
+          --wildcard=next-wildcard
+          --ip=ip
+    updated := CertificateBundle
+        --hostname=existing.hostname
+        --cert-pem=existing.cert-pem
+        --key-pem=existing.key-pem
+        --expires-at=existing.expires-at
+        --wildcard=next-wildcard
+        --ip=ip
+    set-bundle updated
+    return updated
 
   clear -> none:
+    bucket_.remove KEY-CONFIG_
     bucket_.remove KEY-TOKEN_
-    bucket_.remove KEY-BUNDLE_
+    bucket_.remove KEY-META_
+    bucket_.remove KEY-CERT_
+    bucket_.remove KEY-KEY_
+    bucket_.remove KEY-LEGACY_
 
   close -> none:
     bucket_.close
@@ -131,18 +236,48 @@ In-memory persistence store for testing or ephemeral runs.
 */
 class MemoryCertStore implements CertStore:
   token_/string? := null
+  config_/Map? := null
   bundle_/CertificateBundle? := null
+  meta-write-count/int := 0
+  full-bundle-write-count/int := 0
 
-  constructor --token/string?=null --bundle/CertificateBundle?=null:
+  constructor --token/string?=null --bundle/CertificateBundle?=null --config/Map?=null:
     token_ = token
     bundle_ = bundle
+    config_ = config
 
-  get-token -> string?: return token_
+  get-token -> string?:
+    if token_: return token_
+    if config_:
+      t := config_.get "token"
+      if t: return t as string
+    return null
+
   set-token token/string -> none: token_ = token
+  get-config -> Map?: return config_
+  set-config config/Map -> none: config_ = config
   get-bundle -> CertificateBundle?: return bundle_
-  set-bundle bundle/CertificateBundle -> none: bundle_ = bundle
+
+  set-bundle bundle/CertificateBundle -> none:
+    full-bundle-write-count++
+    bundle_ = bundle
+
+  update-bundle-ip ip/string --wildcard/bool?=null -> CertificateBundle?:
+    if not bundle_: return null
+    next-wildcard := wildcard == null ? bundle_.wildcard : wildcard
+    meta-write-count++
+    bundle_ = CertificateBundle
+        --hostname=bundle_.hostname
+        --cert-pem=bundle_.cert-pem
+        --key-pem=bundle_.key-pem
+        --expires-at=bundle_.expires-at
+        --wildcard=next-wildcard
+        --ip=ip
+    return bundle_
+
   clear -> none:
     token_ = null
+    config_ = null
     bundle_ = null
 
 /**
@@ -261,15 +396,33 @@ class CertClient:
 /**
 High-level certificate lifecycle manager for ESP32 devices.
 
-Checks cached expiration and IP changes, performing lightweight IP updates when
-the cached certificate is still valid and only fetching a new certificate near expiry
-or when upgrading to a wildcard certificate.
+Works both with a caller-owned $CertClient (for direct single-container use) and
+ephemerally via $CertManager.ephemeral (opening network/HTTP only when needed).
 */
 class CertManager:
-  client/CertClient
+  client_/CertClient?
   store/CertStore
+  server-url_/string?
+  root-certificates_/List
+  install-common-roots_/bool
 
-  constructor --.client --.store:
+  constructor --client/CertClient --.store:
+    client_ = client
+    server-url_ = null
+    root-certificates_ = []
+    install-common-roots_ = false
+
+  /**
+  Creates a manager that opens `net.open` and `CertClient` only when a registration,
+  IP update, or certificate fetch is actually required, closing them immediately afterwards.
+  */
+  constructor.ephemeral --server-url/string --.store
+      --root-certificates/List=[]
+      --install-common-roots/bool=true:
+    client_ = null
+    server-url_ = server-url
+    root-certificates_ = root-certificates
+    install-common-roots_ = install-common-roots
 
   /**
   Ensures the device has a valid certificate bundle stored for $current-ip.
@@ -279,32 +432,52 @@ class CertManager:
       --current-ip/string
       --wildcard/bool=false
       --renew-before/Duration=(Duration --h=(30 * 24))
+      --force-renew/bool=false
       --admin-token/string?=null:
     token := store.get-token
     if not token:
-      reg := client.register --ip=current-ip --admin-token=admin-token --wildcard=wildcard
-      token = reg.token
-      store.set-token token
+      return with-client_: | client/CertClient |
+        reg := client.register --ip=current-ip --admin-token=admin-token --wildcard=wildcard
+        store.set-token reg.token
+        fresh := client.fetch-certificate
+            --token=reg.token
+            --ip=current-ip
+            --wildcard=wildcard
+            --force-renew=force-renew
+        store.set-bundle fresh
+        return fresh
 
     now-s := Time.now.s-since-epoch
     cached := store.get-bundle
-    if cached:
+    if not force-renew and cached:
       not-expiring-soon := now-s < cached.expires-at - renew-before.in-s
       wildcard-satisfied := (not wildcard) or cached.wildcard
       if not-expiring-soon and wildcard-satisfied:
         if cached.ip != current-ip:
-          client.update-ip --token=token --ip=current-ip --wildcard=(wildcard ? true : null)
-          updated := CertificateBundle
-              --hostname=cached.hostname
-              --cert-pem=cached.cert-pem
-              --key-pem=cached.key-pem
-              --expires-at=cached.expires-at
-              --wildcard=cached.wildcard
-              --ip=current-ip
-          store.set-bundle updated
-          return updated
+          with-client_: | client/CertClient |
+            client.update-ip --token=token --ip=current-ip --wildcard=(wildcard ? true : null)
+          return (store.update-bundle-ip current-ip) as CertificateBundle
         return cached
 
-    fresh := client.fetch-certificate --token=token --ip=current-ip --wildcard=wildcard
-    store.set-bundle fresh
-    return fresh
+    return with-client_: | client/CertClient |
+      fresh := client.fetch-certificate
+          --token=token
+          --ip=current-ip
+          --wildcard=wildcard
+          --force-renew=force-renew
+      store.set-bundle fresh
+      return fresh
+
+  with-client_ [block] -> any:
+    if client_:
+      return block.call client_
+    if not server-url_:
+      throw "MISSING_SERVER_URL"
+    client := CertClient
+        --server-url=server-url_
+        --root-certificates=root-certificates_
+        --install-common-roots=install-common-roots_
+    try:
+      return block.call client
+    finally:
+      client.close

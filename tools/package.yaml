@@ -1,0 +1,6 @@
+dependencies:
+  cert-client:
+    path: ..
+  cert-service:
+    url: github.com/close2/toit-cert-service
+    version: ^0.1.0
