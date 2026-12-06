@@ -1,0 +1,11 @@
+name: cert-client
+description: HTTPS certificate retrieval and LAN DNS updater client for cert-provider-for-toit.
+environment:
+  sdk: ^2.0.0
+dependencies:
+  http:
+    url: github.com/toitlang/pkg-http
+    version: ^2.16.0
+  certificate-roots:
+    url: github.com/toitware/toit-cert-roots
+    version: ^1.12.0
