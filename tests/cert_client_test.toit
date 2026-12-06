@@ -42,6 +42,12 @@ test-direct-mode server-url/string admin-token/string:
     b3 := manager.ensure-certificate --current-ip="192.168.1.77" --wildcard=true
     expect-equals true b3.wildcard
     expect-equals 2 store.full-bundle-write-count
+
+    // Delete account via DELETE /v1/account and verify token is invalidated
+    tok := store.get-token as string
+    client.delete-account --token=tok
+    err := catch: client.fetch-certificate --token=tok
+    expect-not-null err
   finally:
     client.close
     network.close

@@ -387,6 +387,17 @@ class CertClient:
         --content-type="application/json"
     decode-json-response_ resp --expected-statuses=[200]
 
+  /**
+  Deletes the device's account and Cloudflare DNS records from `cert-provider-for-toit`.
+  */
+  delete-account --token/string -> none:
+    headers := http.Headers
+    headers.set "Authorization" "Bearer $token"
+    resp := http-client_.request http.DELETE null
+        --uri="$server-url/v1/account"
+        --headers=headers
+    decode-json-response_ resp --expected-statuses=[200]
+
   static decode-json-response_ resp/http.Response --expected-statuses/List -> Map:
     bytes := resp.body.read-all
     if not expected-statuses.contains resp.status-code:
