@@ -3,13 +3,11 @@
 // found in the LICENSE file.
 
 import cert-service show CERT-SERVICE-SELECTOR CertificateInfo CertificateServiceClient CertificateSubscription
-import certificate-roots
 import encoding.json
-import http
+import https-client
 import net
-import net.x509
 import system.storage
-import tls
+import tls13
 
 import .daemon show CertServiceDaemon
 
@@ -63,11 +61,11 @@ class CertificateBundle:
       --.ip:
 
   /**
-  Converts this bundle into a $tls.Certificate ready for $tls.Socket.server or HTTPS servers.
+  Converts this bundle into a $tls13.CertificateChain ready for `tls13.ServerSocket`
+  or `https-server.Server`.
   */
-  to-tls-certificate -> tls.Certificate:
-    parsed := x509.Certificate.parse cert-pem
-    return tls.Certificate parsed key-pem
+  to-tls13-certificate -> tls13.CertificateChain:
+    return tls13.CertificateChain.from-pem --pem-chain=cert-pem --private-key=key-pem
 
   /**
   Converts this bundle into a $CertificateInfo for inter-container IPC transfer.
@@ -281,30 +279,37 @@ class MemoryCertStore implements CertStore:
     bundle_ = null
 
 /**
-HTTP client for interacting with `cert-provider-for-toit`.
+HTTPS client for interacting with `cert-provider-for-toit` over pure-Toit TLS 1.3 (`tls13`).
 */
 class CertClient:
   server-url/string
   network_/net.Client
-  http-client_/http.Client
+  http-client_/https-client.Client
   owns-network_/bool
-
-  static common-roots-installed_/bool := false
 
   /**
   Creates a new client pointing at $server-url (e.g. `https://iot-cert.hexe.monster`).
+
+  Defaults to curated Web PKI trust anchors (`tls13.WEB-PKI-TRUST-ANCHORS`). Pass
+  $trust-roots (`List` of `tls13.TrustAnchor` or PEM/DER certificates) or
+  $spki-pins for custom CAs or certificate pinning. Plain `http://` URLs are
+  automatically permitted when $server-url starts with `"http://"`.
   */
   constructor --.server-url
       --network/net.Client?=null
+      --trust-roots/List?=null
+      --spki-pins/List=[]
       --root-certificates/List=[]
-      --install-common-roots/bool=true:
+      --install-common-roots/bool=false:
     server-url = server-url.trim --right "/"
-    if install-common-roots and not common-roots-installed_:
-      certificate-roots.install-common-trusted-roots
-      common-roots-installed_ = true
+    resolved-roots := resolve-trust-roots_ trust-roots root-certificates
     owns-network_ = network == null
     network_ = network ? network : net.open
-    http-client_ = http.Client network_ --root-certificates=root-certificates
+    allow-http := server-url.starts-with "http://"
+    http-client_ = https-client.Client network_
+        --trust-roots=resolved-roots
+        --spki-pins=spki-pins
+        --allow-http=allow-http
 
   close -> none:
     http-client_.close
@@ -318,17 +323,13 @@ class CertClient:
       --ip/string
       --admin-token/string?=null
       --wildcard/bool=false:
-    headers := http.Headers
+    headers := https-client.Headers
     if admin-token:
       headers.set "Authorization" "Bearer $admin-token"
-    payload := json.encode {
+    resp := http-client_.post-json {
       "ip": ip,
       "wildcard": wildcard,
-    }
-    resp := http-client_.request http.POST payload
-        --uri="$server-url/register"
-        --headers=headers
-        --content-type="application/json"
+    } --uri="$server-url/register" --headers=headers
     data := decode-json-response_ resp --expected-statuses=[200, 201]
     return Registration.from-json data
 
@@ -342,7 +343,7 @@ class CertClient:
       --wildcard/bool?=null
       --force-renew/bool=false
       --max-polls/int=15:
-    headers := http.Headers
+    headers := https-client.Headers
     headers.set "Authorization" "Bearer $token"
 
     params := []
@@ -365,7 +366,7 @@ class CertClient:
         resp.drain
         sleep --ms=(retry-after * 1000)
         continue
-      err-body := resp.body.read-all.to-string-non-throwing
+      err-body := resp.read-all.to-string-non-throwing
       throw "CERT_FETCH_FAILED: HTTP $resp.status-code $err-body"
 
     throw "CERT_FETCH_TIMEOUT"
@@ -377,63 +378,78 @@ class CertClient:
       --token/string
       --ip/string
       --wildcard/bool?=null:
-    headers := http.Headers
+    headers := https-client.Headers
     headers.set "Authorization" "Bearer $token"
     body := { "ip": ip }
     if wildcard != null: body["wildcard"] = wildcard
-    resp := http-client_.request http.PUT (json.encode body)
-        --uri="$server-url/v1/ip"
-        --headers=headers
-        --content-type="application/json"
+    resp := http-client_.put-json body --uri="$server-url/v1/ip" --headers=headers
     decode-json-response_ resp --expected-statuses=[200]
 
   /**
   Deletes the device's account and Cloudflare DNS records from `cert-provider-for-toit`.
   */
   delete-account --token/string -> none:
-    headers := http.Headers
+    headers := https-client.Headers
     headers.set "Authorization" "Bearer $token"
-    resp := http-client_.request http.DELETE null
-        --uri="$server-url/v1/account"
-        --headers=headers
+    resp := http-client_.delete --uri="$server-url/v1/account" --headers=headers
     decode-json-response_ resp --expected-statuses=[200]
 
-  static decode-json-response_ resp/http.Response --expected-statuses/List -> Map:
-    bytes := resp.body.read-all
+  static decode-json-response_ resp/https-client.Response --expected-statuses/List -> Map:
+    bytes := resp.read-all
     if not expected-statuses.contains resp.status-code:
       throw "HTTP_ERROR: $resp.status-code $(bytes.to-string-non-throwing)"
     return (json.decode bytes) as Map
+
+  static resolve-trust-roots_ trust-roots/List? legacy-roots/List -> List?:
+    if trust-roots: return normalize-anchors_ trust-roots
+    if not legacy-roots.is-empty: return normalize-anchors_ legacy-roots
+    return null
+
+  static normalize-anchors_ items/List -> List:
+    out := []
+    items.do: | item |
+      if item is tls13.TrustAnchor:
+        out.add item
+      else if item is string:
+        out.add-all (tls13.TrustAnchor.list-from-pem (item as string))
+      else if item is ByteArray:
+        out.add (tls13.TrustAnchor.from-der (item as ByteArray))
+      else:
+        throw "INVALID_ARGUMENT: trust root must be TrustAnchor, PEM string, or DER ByteArray"
+    return out
 
 /**
 High-level certificate lifecycle manager for ESP32 devices.
 
 Works both with a caller-owned $CertClient (for direct single-container use) and
-ephemerally via $CertManager.ephemeral (opening network/HTTP only when needed).
+ephemerally via $CertManager.ephemeral (opening network/HTTPS only when needed).
 */
 class CertManager:
   client_/CertClient?
   store/CertStore
   server-url_/string?
-  root-certificates_/List
-  install-common-roots_/bool
+  trust-roots_/List?
+  spki-pins_/List
 
   constructor --client/CertClient --.store:
     client_ = client
     server-url_ = null
-    root-certificates_ = []
-    install-common-roots_ = false
+    trust-roots_ = null
+    spki-pins_ = []
 
   /**
   Creates a manager that opens `net.open` and `CertClient` only when a registration,
   IP update, or certificate fetch is actually required, closing them immediately afterwards.
   */
   constructor.ephemeral --server-url/string --.store
+      --trust-roots/List?=null
+      --spki-pins/List=[]
       --root-certificates/List=[]
-      --install-common-roots/bool=true:
+      --install-common-roots/bool=false:
     client_ = null
     server-url_ = server-url
-    root-certificates_ = root-certificates
-    install-common-roots_ = install-common-roots
+    trust-roots_ = CertClient.resolve-trust-roots_ trust-roots root-certificates
+    spki-pins_ = spki-pins
 
   /**
   Ensures the device has a valid certificate bundle stored for $current-ip.
@@ -486,8 +502,8 @@ class CertManager:
       throw "MISSING_SERVER_URL"
     client := CertClient
         --server-url=server-url_
-        --root-certificates=root-certificates_
-        --install-common-roots=install-common-roots_
+        --trust-roots=trust-roots_
+        --spki-pins=spki-pins_
     try:
       return block.call client
     finally:

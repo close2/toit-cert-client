@@ -2,22 +2,36 @@ sdk: ^2.0.0
 prefixes:
   cert-client: toit-cert-client
   http: github.com/toitlang/pkg-http-2
+  https-server: github.com/close2/toit-https-server-0
 packages:
   github.com/close2/toit-cert-service-0:
     hash: 4f415c121326334cc2911bf2da88b0069be29428
     url: github.com/close2/toit-cert-service
     version: 0.1.0
+  github.com/close2/toit-https-client-0:
+    hash: 2b9ab334c1aff7f6445c09d1bead09a46803920a
+    prefixes:
+      tls13: github.com/close2/toit-tls13-0
+    url: github.com/close2/toit-https-client
+    version: 0.1.0
+  github.com/close2/toit-https-server-0:
+    hash: af036bcc35c24b4930759be9ed44a23a0701f2b4
+    prefixes:
+      http: github.com/toitlang/pkg-http-2
+      tls13: github.com/close2/toit-tls13-0
+    url: github.com/close2/toit-https-server
+    version: 0.1.2
+  github.com/close2/toit-tls13-0:
+    hash: 6e5197dc574c41f765c48f090987e99ed154787e
+    url: github.com/close2/toit-tls13
+    version: 0.2.0
   github.com/toitlang/pkg-http-2:
     hash: 4ae82b7e95ac25267a6f4ddca6ecb8b1693dbdd2
     url: github.com/toitlang/pkg-http
     version: 2.16.0
-  github.com/toitware/toit-cert-roots-1:
-    hash: 19d495379cbf0094b96ccdf7b1d85ca41343d161
-    url: github.com/toitware/toit-cert-roots
-    version: 1.12.0
   toit-cert-client:
     path: ..
     prefixes:
       cert-service: github.com/close2/toit-cert-service-0
-      certificate-roots: github.com/toitware/toit-cert-roots-1
-      http: github.com/toitlang/pkg-http-2
+      https-client: github.com/close2/toit-https-client-0
+      tls13: github.com/close2/toit-tls13-0

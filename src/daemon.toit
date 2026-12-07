@@ -20,8 +20,8 @@ class CertServiceDaemon extends CertificateServiceProviderBase:
   wildcard_/bool?
   renew-before_/Duration?
   local-ip-override_/string?
-  root-certificates_/List
-  install-common-roots_/bool
+  trust-roots_/List?
+  spki-pins_/List
 
   constructor
       --.store=(BucketCertStore)
@@ -30,15 +30,17 @@ class CertServiceDaemon extends CertificateServiceProviderBase:
       --wildcard/bool?=null
       --renew-before/Duration?=(Duration --h=(30 * 24))
       --local-ip-override/string?=null
+      --trust-roots/List?=null
+      --spki-pins/List=[]
       --root-certificates/List=[]
-      --install-common-roots/bool=true:
+      --install-common-roots/bool=false:
     server-url_ = server-url
     token_ = token
     wildcard_ = wildcard
     renew-before_ = renew-before
     local-ip-override_ = local-ip-override
-    root-certificates_ = root-certificates
-    install-common-roots_ = install-common-roots
+    trust-roots_ = CertClient.resolve-trust-roots_ trust-roots root-certificates
+    spki-pins_ = spki-pins
     if token_:
       store.set-token token_
     super "cert-client-daemon" --major=1 --minor=0
@@ -119,8 +121,8 @@ class CertServiceDaemon extends CertificateServiceProviderBase:
     manager := CertManager.ephemeral
         --server-url=server-url
         --store=store
-        --root-certificates=root-certificates_
-        --install-common-roots=install-common-roots_
+        --trust-roots=trust-roots_
+        --spki-pins=spki-pins_
 
     bundle := manager.ensure-certificate
         --current-ip=current-ip
