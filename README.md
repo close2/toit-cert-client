@@ -1,6 +1,6 @@
 # toit-cert-client
 
-Toit client library and optional background service container for retrieving browser-trusted HTTPS certificates and updating local IP DNS records via [cert-provider-for-toit](https://github.com/close2/cert-provider-for-toit).
+Toit client library and optional background service container for retrieving browser-trusted HTTPS certificates and updating local IP DNS records via [cert-provider-for-lan](https://github.com/close2/cert-provider-for-lan).
 
 ## Features
 - **Dual-mode:** Run directly inside your app container (`CertManager` / `CertManager.ephemeral`) **or** as a standalone background Toit container (`CertServiceDaemon`) sharing certificates over [toit-cert-service](https://github.com/close2/toit-cert-service).

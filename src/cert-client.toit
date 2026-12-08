@@ -279,7 +279,7 @@ class MemoryCertStore implements CertStore:
     bundle_ = null
 
 /**
-HTTPS client for interacting with `cert-provider-for-toit` over pure-Toit TLS 1.3 (`tls13`).
+HTTPS client for interacting with `cert-provider-for-lan` over pure-Toit TLS 1.3 (`tls13`).
 */
 class CertClient:
   server-url/string
@@ -386,7 +386,7 @@ class CertClient:
     decode-json-response_ resp --expected-statuses=[200]
 
   /**
-  Deletes the device's account and Cloudflare DNS records from `cert-provider-for-toit`.
+  Deletes the device's account and Cloudflare DNS records from `cert-provider-for-lan`.
   */
   delete-account --token/string -> none:
     headers := https-client.Headers

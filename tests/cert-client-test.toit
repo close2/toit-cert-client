@@ -311,7 +311,7 @@ test-live-cloudflare-tls13 network/net.Client -> none:
   client := CertClient --server-url="https://iot-cert.hexe.monster" --network=network
   try:
     // Calling fetch-certificate with an invalid token verifies full TLS 1.3 Web PKI handshake
-    // over Cloudflare Tunnel (expecting HTTP 401 from cert-provider-for-toit).
+    // over Cloudflare Tunnel (expecting HTTP 401 from cert-provider-for-lan).
     err := catch:
       client.fetch-certificate --token="invalid-probe-token" --max-polls=1
     if err and (err.stringify.contains "CERT_FETCH_FAILED: HTTP 401"):

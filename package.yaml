@@ -1,5 +1,5 @@
 name: cert-client
-description: HTTPS certificate retrieval and LAN DNS updater client for cert-provider-for-toit.
+description: HTTPS certificate retrieval and LAN DNS updater client for cert-provider-for-lan.
 environment:
   sdk: ^2.0.0
 dependencies:
