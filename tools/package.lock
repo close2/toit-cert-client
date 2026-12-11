@@ -8,15 +8,15 @@ packages:
     url: github.com/close2/toit-cert-service
     version: 0.1.0
   github.com/close2/toit-https-client-0:
-    hash: 2b9ab334c1aff7f6445c09d1bead09a46803920a
+    hash: 568f6b5d19b8f74f9e2b2efa9ee7e5ea4b860e2d
     prefixes:
       tls13: github.com/close2/toit-tls13-0
     url: github.com/close2/toit-https-client
-    version: 0.1.0
-  github.com/close2/toit-tls13-0:
-    hash: 6e5197dc574c41f765c48f090987e99ed154787e
-    url: github.com/close2/toit-tls13
     version: 0.2.0
+  github.com/close2/toit-tls13-0:
+    hash: 53f5c9d687530d2cda06377cc80d04f9a707df87
+    url: github.com/close2/toit-tls13
+    version: 0.3.0
   toit-cert-client:
     path: ..
     prefixes:
