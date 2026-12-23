@@ -5,10 +5,10 @@ environment:
 dependencies:
   cert-service:
     url: github.com/close2/toit-cert-service
-    version: ^0.1.0
+    version: ^0.1.1
   https-client:
     url: github.com/close2/toit-https-client
-    version: ^0.2.0
+    version: ^0.3.0
   tls13:
     url: github.com/close2/toit-tls13
-    version: ^0.3.0
+    version: ^0.4.1

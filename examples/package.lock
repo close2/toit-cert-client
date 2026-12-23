@@ -5,26 +5,26 @@ prefixes:
   https-server: github.com/close2/toit-https-server-0
 packages:
   github.com/close2/toit-cert-service-0:
-    hash: 4f415c121326334cc2911bf2da88b0069be29428
+    hash: 54af695af4a53f838d8e7482192774deefa4c395
     url: github.com/close2/toit-cert-service
-    version: 0.1.0
+    version: 0.1.1
   github.com/close2/toit-https-client-0:
-    hash: 568f6b5d19b8f74f9e2b2efa9ee7e5ea4b860e2d
+    hash: 2eeb279bb2503abffbcf209eac04705614bc9628
     prefixes:
       tls13: github.com/close2/toit-tls13-0
     url: github.com/close2/toit-https-client
-    version: 0.2.0
+    version: 0.3.0
   github.com/close2/toit-https-server-0:
-    hash: f58e62ee072fc4a4fd23980c28a54b073d57b016
+    hash: 76066e33aa41cb110e0ba8235c05bae9bdc2cb22
     prefixes:
       http: github.com/toitlang/pkg-http-2
       tls13: github.com/close2/toit-tls13-0
     url: github.com/close2/toit-https-server
-    version: 0.2.0
-  github.com/close2/toit-tls13-0:
-    hash: 53f5c9d687530d2cda06377cc80d04f9a707df87
-    url: github.com/close2/toit-tls13
     version: 0.3.0
+  github.com/close2/toit-tls13-0:
+    hash: 0bcd2560c5028a73b29691a93189f2a40f63f24f
+    url: github.com/close2/toit-tls13
+    version: 0.4.1
   github.com/toitlang/pkg-http-2:
     hash: 4ae82b7e95ac25267a6f4ddca6ecb8b1693dbdd2
     url: github.com/toitlang/pkg-http
