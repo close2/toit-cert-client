@@ -178,15 +178,19 @@ class BucketCertStore implements CertStore:
     return CertificateBundle.from-map (legacy as Map)
 
   set-bundle bundle/CertificateBundle -> none:
+    // The meta entry is missing while the other ones are replaced. If this is
+    // interrupted (by a power loss or a full flash) there is no bundle, and
+    // not a certificate with the wrong key or the wrong expiration date.
+    bucket_.remove KEY-LEGACY_
+    bucket_.remove KEY-META_
+    bucket_[KEY-CERT_] = bundle.cert-pem
+    bucket_[KEY-KEY_] = bundle.key-pem
     bucket_[KEY-META_] = {
       "hostname": bundle.hostname,
       "expires_at": bundle.expires-at,
       "wildcard": bundle.wildcard,
       "ip": bundle.ip,
     }
-    bucket_[KEY-CERT_] = bundle.cert-pem
-    bucket_[KEY-KEY_] = bundle.key-pem
-    bucket_.remove KEY-LEGACY_
 
   update-bundle-ip ip/string --wildcard/bool?=null -> CertificateBundle?:
     existing := get-bundle
